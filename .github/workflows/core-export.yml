@@ -1,0 +1,160 @@
+name: WF3 - Export Core solutions
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Common four-part solution version, for example 1.0.0.1
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  export-core:
+    runs-on: windows-latest
+    environment: BUILD
+    env:
+      VERSION: ${{ inputs.version }}
+      CORES: ${{ vars.CORE_SOLUTIONS }}
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+
+      - name: Validate candidate inputs
+        run: |
+          if ($env:VERSION -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw 'Use a four-part solution version.'
+          }
+          $cores = @($env:CORES -split '\s+' | Where-Object { $_ })
+          if ($cores.Count -ne 3 -or @($cores | Sort-Object -Unique).Count -ne 3) {
+            throw 'CORE_SOLUTIONS must contain three distinct ordered solution names.'
+          }
+          foreach ($core in $cores) {
+            if ($core -cnotmatch '^[A-Za-z_][A-Za-z0-9_]{0,64}$') {
+              throw 'Invalid Core solution name.'
+            }
+          }
+          $query = 'query($owner:String!,$name:String!,$tag:String!,$ref:String!){repository(owner:$owner,name:$name){release(tagName:$tag){id} ref(qualifiedName:$ref){id}}}'
+          $json = gh api graphql -f "query=$query" -f "owner=$env:GITHUB_REPOSITORY_OWNER" -f "name=$($env:GITHUB_REPOSITORY.Split('/')[1])" -f "tag=v$env:VERSION" -f "ref=refs/tags/v$env:VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result = ($json -join "`n") | ConvertFrom-Json
+          if ($result.errors -or $null -eq $result.data.repository) {
+            throw 'Could not check the candidate version in GitHub.'
+          }
+          if ($null -ne $result.data.repository.release -or $null -ne $result.data.repository.ref) {
+            throw 'The candidate version already has a release or tag. Use a new version.'
+          }
+
+      - name: Mask environment URL
+        env:
+          ENV_URL: ${{ vars.BUILD_URL }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:ENV_URL)) {
+            throw 'BUILD_URL is not configured.'
+          }
+          Write-Output "::add-mask::$env:ENV_URL"
+
+      - uses: microsoft/powerplatform-actions/actions-install@6e91314a9c6e694ea5c894fe8c40e09d73aa892b # v1
+        with:
+          pac-version-override: '2.16.1'
+          add-tools-to-path: 'true'
+
+      - name: Version existing Core solutions
+        env:
+          ENV_URL: ${{ vars.BUILD_URL }}
+          CLIENT_ID: ${{ secrets.PP_CLIENT_ID }}
+          TENANT_ID: ${{ secrets.PP_TENANT_ID }}
+          CLIENT_SECRET: ${{ secrets.PP_CLIENT_SECRET }}
+        run: |
+          pac auth create --name wf3-build-export --environment $env:ENV_URL --applicationId $env:CLIENT_ID --tenant $env:TENANT_ID --clientSecret $env:CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cores = @($env:CORES -split '\s+' | Where-Object { $_ })
+          $json = pac solution list --environment $env:ENV_URL --json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installed = ($json -join "`n") | ConvertFrom-Json
+          foreach ($core in $cores) {
+            $match = @($installed | Where-Object { $_.SolutionUniqueName -eq $core })
+            if ($match.Count -ne 1 -or $match[0].IsManaged -ne $false) {
+              throw 'All three unmanaged Core solutions must exist in BUILD before export.'
+            }
+          }
+          foreach ($core in $cores) {
+            pac solution online-version --environment $env:ENV_URL --solution-name $core --solution-version $env:VERSION
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $json = pac solution list --environment $env:ENV_URL --json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installed = ($json -join "`n") | ConvertFrom-Json
+          foreach ($core in $cores) {
+            $match = @($installed | Where-Object { $_.SolutionUniqueName -eq $core })
+            if ($match.Count -ne 1 -or $match[0].VersionNumber -ne $env:VERSION) {
+              throw 'The common Core version was not applied in BUILD.'
+            }
+          }
+
+      - name: Export and unpack Core solutions
+        env:
+          ENV_URL: ${{ vars.BUILD_URL }}
+        run: |
+          New-Item -ItemType Directory -Path out -Force | Out-Null
+          foreach ($core in ($env:CORES -split '\s+' | Where-Object { $_ })) {
+            $unmanaged = Join-Path out "$core.zip"
+            $managed = Join-Path out "${core}_managed.zip"
+            pac solution export --environment $env:ENV_URL --name $core --path $unmanaged --overwrite
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            pac solution export --environment $env:ENV_URL --name $core --path $managed --managed --overwrite
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $folder = Join-Path 'solutions\core' $core
+            if (Test-Path -LiteralPath $folder) {
+              Remove-Item -LiteralPath $folder -Recurse -Force
+            }
+            pac solution unpack --zipfile $unmanaged --folder $folder --packagetype Both
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Hash managed packages
+        run: |
+          $lines = foreach ($core in ($env:CORES -split '\s+' | Where-Object { $_ })) {
+            $file = "${core}_managed.zip"
+            $hash = (Get-FileHash -LiteralPath (Join-Path out $file) -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $file"
+          }
+          $manifest = Join-Path (Get-Location).Path 'out\SHA256SUMS.txt'
+          [System.IO.File]::WriteAllText($manifest, (($lines -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
+
+      - name: Commit Core sources to develop
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- 'solutions\core'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 1) {
+            git commit -m "WF3: export Core v$env:VERSION from BUILD"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } elseif ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+          git push origin HEAD:refs/heads/develop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish candidate release
+        run: |
+          $assets = @($env:CORES -split '\s+' | Where-Object { $_ } | ForEach-Object { Join-Path out "${_}_managed.zip" })
+          $assets += Join-Path out 'SHA256SUMS.txt'
+          $commit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $notes = "Candidate $env:VERSION exported from BUILD. Run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          gh release create "v$env:VERSION" @assets --target $commit --prerelease --title "v$env:VERSION" --notes $notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

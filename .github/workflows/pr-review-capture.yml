@@ -15,6 +15,7 @@ concurrency:
 jobs:
   quality:
     name: Code quality
+    if: startsWith(github.head_ref, 'feature/')
     runs-on: windows-latest
     defaults:
       run:

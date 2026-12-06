@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/CustomAPIs/" />
+  <Folder Name="/Plugins/">
+    <Project Path="Plugins/AlmPoc.Common/AlmPoc.Common.csproj" />
+  </Folder>
+  <Folder Name="/WebResources/">
+    <Project Path="WebResources/AlmPoc.WebResources/AlmPoc.WebResources.esproj" />
+  </Folder>
+</Solution>

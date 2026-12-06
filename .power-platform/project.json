@@ -1,0 +1,13 @@
+{
+  "identity": {
+    "projectName": "AlmPoc",
+    "publisherUniqueName": "AlmPocPublisher",
+    "publisherPrefix": "poc",
+    "coreSolution": "none"
+  },
+  "connections": {
+    "dataverse": { "devUrl": null, "tenantId": null },
+    "repository": { "provider": "github", "url": null, "tenantId": null },
+    "playwright": { "session": "AlmPoc" }
+  }
+}

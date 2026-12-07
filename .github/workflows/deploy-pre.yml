@@ -1,0 +1,140 @@
+name: WF4 - Deploy to PRE
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Candidate version to deploy, for example 1.0.0.1
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pre
+  cancel-in-progress: false
+
+jobs:
+  deploy-pre:
+    runs-on: windows-latest
+    environment: PRE
+    env:
+      VERSION: ${{ inputs.version }}
+      CORES: ${{ vars.CORE_SOLUTIONS }}
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download and verify candidate packages
+        run: |
+          if ($env:VERSION -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw 'Use a four-part candidate version.'
+          }
+          $cores = @($env:CORES -split '\s+' | Where-Object { $_ })
+          if ($cores.Count -ne 3 -or @($cores | Sort-Object -Unique).Count -ne 3) {
+            throw 'CORE_SOLUTIONS must contain three distinct ordered solution names.'
+          }
+          foreach ($core in $cores) {
+            if ($core -cnotmatch '^[A-Za-z_][A-Za-z0-9_]{0,64}$') {
+              throw 'Invalid Core solution name.'
+            }
+          }
+          gh release download "v$env:VERSION" --dir pkg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $expected = @($cores | ForEach-Object { "${_}_managed.zip" })
+          $lines = @(Get-Content -LiteralPath 'pkg\SHA256SUMS.txt')
+          if ($lines.Count -ne 3) {
+            throw 'The candidate must have one checksum for each Core package.'
+          }
+          $seen = @{}
+          foreach ($line in $lines) {
+            if ($line -cnotmatch '^(?<hash>[a-fA-F0-9]{64}) [ *](?<file>[A-Za-z0-9_]+_managed\.zip)$') {
+              throw 'Invalid checksum manifest entry.'
+            }
+            $file = $Matches.file
+            $checksum = $Matches.hash
+            if ($expected -notcontains $file -or $seen.ContainsKey($file)) {
+              throw 'Unexpected or duplicate package in the checksum manifest.'
+            }
+            $actual = (Get-FileHash -LiteralPath (Join-Path pkg $file) -Algorithm SHA256).Hash
+            if ($actual -ne $checksum) {
+              throw 'Candidate package checksum mismatch.'
+            }
+            $seen[$file] = $true
+          }
+          if (@(Get-ChildItem -LiteralPath pkg -Filter '*_managed.zip' -File).Count -ne 3) {
+            throw 'The candidate must contain exactly three managed packages.'
+          }
+
+      - name: Mask environment URL
+        env:
+          ENV_URL: ${{ vars.PRE_URL }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:ENV_URL)) {
+            throw 'PRE_URL is not configured.'
+          }
+          Write-Output "::add-mask::$env:ENV_URL"
+
+      - uses: microsoft/powerplatform-actions/actions-install@6e91314a9c6e694ea5c894fe8c40e09d73aa892b # v1
+        with:
+          pac-version-override: '2.16.1'
+          add-tools-to-path: 'true'
+
+      - name: Import Core solutions in order
+        env:
+          ENV_URL: ${{ vars.PRE_URL }}
+          CLIENT_ID: ${{ secrets.PP_CLIENT_ID }}
+          TENANT_ID: ${{ secrets.PP_TENANT_ID }}
+          CLIENT_SECRET: ${{ secrets.PP_CLIENT_SECRET }}
+        run: |
+          pac auth create --name wf4-pre-deploy --environment $env:ENV_URL --applicationId $env:CLIENT_ID --tenant $env:TENANT_ID --clientSecret $env:CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $json = pac solution list --environment $env:ENV_URL --json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $before = ($json -join "`n") | ConvertFrom-Json
+          $cores = @($env:CORES -split '\s+' | Where-Object { $_ })
+          foreach ($core in $cores) {
+            $existing = @($before | Where-Object { $_.SolutionUniqueName -eq $core })
+            if ($existing.Count -gt 1 -or ($existing.Count -eq 1 -and $existing[0].IsManaged -ne $true)) {
+              throw 'An existing Core in PRE must be a managed solution.'
+            }
+          }
+          foreach ($core in $cores) {
+            $importArgs = @('solution', 'import', '--environment', $env:ENV_URL, '--path', (Join-Path pkg "${core}_managed.zip"), '--activate-plugins', '--async', '--max-async-wait-time', '60')
+            if (@($before | Where-Object { $_.SolutionUniqueName -eq $core }).Count -eq 1) {
+              $importArgs += '--stage-and-upgrade'
+            }
+            pac @importArgs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Verify installed versions
+        env:
+          ENV_URL: ${{ vars.PRE_URL }}
+        run: |
+          $json = pac solution list --environment $env:ENV_URL --json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installed = ($json -join "`n") | ConvertFrom-Json
+          foreach ($core in ($env:CORES -split '\s+' | Where-Object { $_ })) {
+            $match = @($installed | Where-Object { $_.SolutionUniqueName -eq $core })
+            if ($match.Count -ne 1 -or $match[0].VersionNumber -ne $env:VERSION -or $match[0].IsManaged -ne $true) {
+              throw 'PRE does not contain all three managed Core solutions at the candidate version.'
+            }
+          }
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "PRE contains the three managed Core solutions at version $env:VERSION."
+
+      - name: Record PRE OK in the release
+        run: |
+          $body = gh release view "v$env:VERSION" --json body --jq '.body'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $timestamp = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+          $run = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          $notes = ($body -join "`n") + "`n`n- PRE OK | $timestamp | $run"
+          gh release edit "v$env:VERSION" --notes $notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

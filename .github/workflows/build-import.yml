@@ -1,0 +1,107 @@
+name: WF2 - Import feature into BUILD
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  import-build:
+    if: >-
+      github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.head.ref, 'feature/') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    environment: BUILD
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+
+      - name: Resolve captured solution
+        id: sol
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if ($env:BRANCH -cnotmatch '^feature/([A-Za-z0-9_-]+)$') {
+            throw 'Invalid feature branch name.'
+          }
+          $name = $Matches[1]
+          $metadata = Join-Path '.alm\features' "$name.json"
+          if (Test-Path -LiteralPath $metadata) {
+            $name = (Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json).solutionUniqueName
+          }
+          if ($name -isnot [string] -or $name -cnotmatch '^[A-Za-z_][A-Za-z0-9_]{0,64}$') {
+            throw 'Invalid solution name.'
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path 'solutions\features' $name) -PathType Container)) {
+            throw 'Captured source is missing. Complete WF1 before merging the feature.'
+          }
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "name=$name"
+
+      - name: Mask environment URL
+        env:
+          ENV_URL: ${{ vars.BUILD_URL }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:ENV_URL)) {
+            throw 'BUILD_URL is not configured.'
+          }
+          Write-Output "::add-mask::$env:ENV_URL"
+
+      - uses: microsoft/powerplatform-actions/actions-install@6e91314a9c6e694ea5c894fe8c40e09d73aa892b # v1
+        with:
+          pac-version-override: '2.16.1'
+          add-tools-to-path: 'true'
+
+      - name: Prepare package folder
+        run: New-Item -ItemType Directory -Path out -Force | Out-Null
+
+      - name: Pack captured unmanaged source
+        uses: microsoft/powerplatform-actions/pack-solution@6e91314a9c6e694ea5c894fe8c40e09d73aa892b # v1
+        with:
+          solution-folder: solutions\features\${{ steps.sol.outputs.name }}
+          solution-file: out\${{ steps.sol.outputs.name }}.zip
+          solution-type: Unmanaged
+
+      - name: Import feature into BUILD
+        uses: microsoft/powerplatform-actions/import-solution@6e91314a9c6e694ea5c894fe8c40e09d73aa892b # v1
+        with:
+          environment-url: ${{ vars.BUILD_URL }}
+          app-id: ${{ secrets.PP_CLIENT_ID }}
+          tenant-id: ${{ secrets.PP_TENANT_ID }}
+          client-secret: ${{ secrets.PP_CLIENT_SECRET }}
+          solution-file: out\${{ steps.sol.outputs.name }}.zip
+          run-asynchronously: 'true'
+          max-async-wait-time: '60'
+          publish-changes: 'true'
+          activate-plugins: 'true'
+
+      - name: Verify imported solution
+        env:
+          NAME: ${{ steps.sol.outputs.name }}
+          ENV_URL: ${{ vars.BUILD_URL }}
+          CLIENT_ID: ${{ secrets.PP_CLIENT_ID }}
+          TENANT_ID: ${{ secrets.PP_TENANT_ID }}
+          CLIENT_SECRET: ${{ secrets.PP_CLIENT_SECRET }}
+        run: |
+          # The official import action clears its PAC session.
+          pac auth create --name wf2-build-check --environment $env:ENV_URL --applicationId $env:CLIENT_ID --tenant $env:TENANT_ID --clientSecret $env:CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $json = pac solution list --environment $env:ENV_URL --json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installed = @((($json -join "`n") | ConvertFrom-Json) | Where-Object { $_.SolutionUniqueName -eq $env:NAME })
+          if ($installed.Count -ne 1 -or $installed[0].IsManaged -ne $false) {
+            throw 'The unmanaged feature solution was not found in BUILD after import.'
+          }
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "Imported $env:NAME into BUILD. Next: move its components into the Core solutions."

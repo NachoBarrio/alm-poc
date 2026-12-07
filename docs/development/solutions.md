@@ -12,7 +12,7 @@ Scope: everything that happens inside DEV — which solution a component goes in
 
 ## Solutions
 
-- Publisher: unique name `AlmPocPublisher`, customization prefix `poc`, for every component and every solution.
+- Publisher: unique name `poc`, customization prefix `poc`, for every component and every solution.
 - Core solution: `identity.coreSolution` in `.power-platform/project.json`. `none` means this project has no core solution, and the rules below that mention it do not apply.
 - **Feature solution**: one per branch, named from it. It records what that piece of work created or touched.
 - Every solution is unmanaged in DEV. Solution unique names carry no publisher prefix.
@@ -53,7 +53,7 @@ Check everything before changing anything. When a check fails, stop, say which o
 
 1. The branch does not exist yet, locally or on origin (`git branch --list <branch>`, `git ls-remote --heads origin <branch>`).
 2. `pac org who --environment <devUrl>` reaches the DEV environment `.power-platform/project.json` names (`connections.dataverse.devUrl`), and its name does not look like production or test (`prod`, `prd`, `live`, `test`, `qa`, `uat`, `stag`, `preprod`).
-3. Publisher `AlmPocPublisher` exists there with prefix `poc`.
+3. Publisher `poc` exists there with prefix `poc`.
 4. No solution in DEV already has the feature solution's unique name.
 
 Then show the user the plan — branch, feature solution, publisher and environment — and wait for the go-ahead.
@@ -62,7 +62,7 @@ Then show the user the plan — branch, feature solution, publisher and environm
   - **Checkout** — the default: `git switch -c <branch>`. Uncommitted changes move to the new branch.
   - **Worktree** — `git worktree add -b <branch> ../<repo>.worktrees/<type>/<short-description>`; continue inside it. Recommend it when another session is working in this folder: switching its branch underneath it loses work.
 - Work that creates or modifies no Dataverse component (a dependency bump, a code-only refactor) needs no feature solution: run check 1 only and create the branch.
-- Then create the feature solution with `dv-solution`: that unique name, version `1.0.0.0`, unmanaged, publisher `AlmPocPublisher`, in DEV. Creating a solution is a human decision: do it only after the user confirms, never as a side effect of another task.
+- Then create the feature solution with `dv-solution`: that unique name, version `1.0.0.0`, unmanaged, publisher `poc`, in DEV. Creating a solution is a human decision: do it only after the user confirms, never as a side effect of another task.
 - If creating the solution fails, stay on the branch, repeat checks 2 to 4 and retry.
 
 ## Which solution a component goes into

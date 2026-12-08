@@ -1,0 +1,154 @@
+name: WF1 - Review and capture feature
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wf1-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Code quality
+    if: startsWith(github.head_ref, 'feature/')
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Build solution
+        run: dotnet build 'src\PowerPlatform\PowerPlatform.slnx' --configuration Release --verbosity minimal
+
+      - name: Restore web resource dependencies
+        working-directory: src\PowerPlatform\WebResources\AlmPoc.WebResources
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint web resources
+        working-directory: src\PowerPlatform\WebResources\AlmPoc.WebResources
+        run: npm run lint
+
+      - name: Run unit tests
+        working-directory: src\PowerPlatform\WebResources\AlmPoc.WebResources
+        run: npm test
+
+  capture:
+    name: Feature capture
+    needs: quality
+    if: >-
+      github.event.action != 'synchronize' &&
+      github.event.pull_request.base.ref == 'develop' &&
+      startsWith(github.head_ref, 'feature/') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    environment: DEV
+    permissions:
+      contents: write
+      pull-requests: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Resolve solution name
+        id: sol
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          if ($env:BRANCH -cnotmatch '^feature/([A-Za-z0-9_-]+)$') {
+            throw 'Invalid feature branch name.'
+          }
+          $name = $Matches[1]
+          $metadata = Join-Path '.alm\features' "$name.json"
+          if (Test-Path -LiteralPath $metadata) {
+            $name = (Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json).solutionUniqueName
+          }
+          if ($name -isnot [string] -or $name -cnotmatch '^[A-Za-z_][A-Za-z0-9_]{0,64}$') {
+            throw 'Invalid solution name. Use letters, digits and underscores, up to 65 characters.'
+          }
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "name=$name"
+
+      - name: Mask environment URL
+        env:
+          ENV_URL: ${{ vars.DEV_URL }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:ENV_URL)) {
+            throw 'DEV_URL is not configured.'
+          }
+          Write-Output "::add-mask::$env:ENV_URL"
+
+      - uses: microsoft/powerplatform-actions/actions-install@6e91314a9c6e694ea5c894fe8c40e09d73aa892b # v1
+
+      - name: Prepare export folder
+        run: New-Item -ItemType Directory -Path out -Force | Out-Null
+
+      - name: Export unmanaged feature
+        uses: microsoft/powerplatform-actions/export-solution@6e91314a9c6e694ea5c894fe8c40e09d73aa892b # v1
+        with:
+          environment-url: ${{ vars.DEV_URL }}
+          app-id: ${{ secrets.PP_CLIENT_ID }}
+          tenant-id: ${{ secrets.PP_TENANT_ID }}
+          client-secret: ${{ secrets.PP_CLIENT_SECRET }}
+          solution-name: ${{ steps.sol.outputs.name }}
+          solution-output-file: out\${{ steps.sol.outputs.name }}.zip
+          managed: 'false'
+          overwrite: 'true'
+
+      - name: Replace previous capture
+        env:
+          NAME: ${{ steps.sol.outputs.name }}
+        run: |
+          $folder = Join-Path 'solutions\features' $env:NAME
+          if (Test-Path -LiteralPath $folder) {
+            Remove-Item -LiteralPath $folder -Recurse -Force
+          }
+
+      - name: Unpack feature
+        uses: microsoft/powerplatform-actions/unpack-solution@6e91314a9c6e694ea5c894fe8c40e09d73aa892b # v1
+        with:
+          solution-file: out\${{ steps.sol.outputs.name }}.zip
+          solution-folder: solutions\features\${{ steps.sol.outputs.name }}
+          solution-type: Unmanaged
+
+      - name: Commit capture and report checks
+        env:
+          NAME: ${{ steps.sol.outputs.name }}
+          BRANCH: ${{ github.head_ref }}
+          PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- (Join-Path 'solutions\features' $env:NAME)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 1) {
+            git commit -m "WF1: capture $env:NAME from DEV"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git push origin "HEAD:refs/heads/$env:BRANCH"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } elseif ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+          $body = "### WF1`nBuild, lint and test commands passed.`nUnmanaged capture: $env:NAME."
+          gh pr comment $env:PR --repo $env:GITHUB_REPOSITORY --body $body
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Provide an optional validation note on an account and expose it on an existing form, so a small observable feature can demonstrate delivery across the ALM environments.
+Let users record an optional validation note on an account and view it on the existing Information form, while preserving existing account data and save requirements.
 
 ## ADDED Requirements
 
@@ -41,7 +41,7 @@ The published Information main form for Account SHALL display one editable contr
 
 #### Scenario: Inspect the published form
 
-- **WHEN** the published Information form is inspected and opened in the form designer/preview
+- **WHEN** the published Information main form is displayed
 - **THEN** the note control appears once in General / Account information with its label and no mandatory-value indicator
 
 ### Requirement: Preserve existing account behavior
@@ -58,13 +58,3 @@ Introducing the validation note SHALL preserve existing Account data and the exi
 
 - **WHEN** the published form is compared with its pre-change structure
 - **THEN** existing controls, sections and tabs remain and only the new note control is added
-
-### Requirement: Preserve the feature through delivery
-
-After accepted solution delivery to BUILD, PRE and PRO, the validation note SHALL retain its logical name, type, optionality, maximum length and form placement. Each target SHALL be verified against these requirements; successful import alone SHALL NOT constitute functional acceptance.
-
-#### Scenario: Validate a delivered feature
-
-- **WHEN** the feature is delivered to an ALM target environment
-- **THEN** its metadata and published Information form match the requirements above
-- **AND** separately authorized synthetic records verify note persistence, optionality and length without relying on records transported from DEV

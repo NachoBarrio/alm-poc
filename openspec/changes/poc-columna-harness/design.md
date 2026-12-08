@@ -4,19 +4,18 @@
 
 See proposal.md for motivation and the account-alm-validation delta for the behavior contract.
 
-Read-only inspection on 2026-12-08 confirmed:
+Relevant read-only DEV inspection on 2026-12-08 confirmed:
 
-- The configured DEV is alm-dev. PAC, Dataverse CLI and Azure agree on its tenant; the official Python SDK can read its metadata.
+- The configured environment is alm-dev. PAC, Dataverse CLI and Azure agree on its tenant; the official Python SDK can read its metadata.
 - Account has 215 columns and no custom attributes. The proposed note is absent.
 - DEV uses English as its base language (1033). Publisher `poc` exists with prefix `poc`; the feature solution does not exist.
 - The active Information main form is customizable, although its base is managed. Its General tab contains Account information and the existing account controls.
 - No Account workflows were returned. The bounded plugin-step inspection returned platform implementations, not an exhaustive audit of registered logic.
-- System Administrator and System Customizer roles exist. No `poc_` environment-variable definitions or connection references were returned.
+- System Administrator and System Customizer roles exist; caller customization privileges still require verification before writes.
 - The three active applications found are administrative applications, not a dedicated Account business application.
 - There are no published OpenSpec capabilities or accepted project ADRs.
-- Existing delivery captures an unmanaged feature, imports it into BUILD, and later deploys three managed Core packages. PRE/PRO success markers currently verify package hashes and installed solution versions, not the feature's functional scenarios.
 
-The official skills are the operational reference. The Microsoft Learn search was declined, so external documentation review was not completed; no alternative search was used to bypass that decision. There is no topic-specific solutioning guide or form-development standard, so the common principles and development standards apply.
+The official Dataverse skills are the operational reference. External Microsoft Learn review was not completed because the search was declined. There is no topic-specific solutioning guide or form-development standard; the common principles and development standards apply.
 
 ## Goals / Non-Goals
 
@@ -24,15 +23,14 @@ The official skills are the operational reference. The Microsoft Learn search wa
 
 - Use native column constraints and one existing form rather than custom business code.
 - Keep the schema additive and existing account saves compatible.
-- Distinguish delivery success from functional acceptance and make both observable.
-- Use the official SDK/CLI path without making MCP availability a prerequisite.
+- Verify stored values and published presentation through separate, appropriate interfaces.
+- Produce a reviewed development result whose acceptance does not depend on subsequent delivery configuration.
 
 **Non-Goals:**
 
-- Add a business application solely to make the POC visible.
-- Exercise every possible harness component type; this feature requires schema, form, solution lifecycle and delivery verification only.
-- Redesign the existing workflows, add a Core process just to fill a package, or transfer business records between environments.
-- Assign components to DEV containers here; branch-based placement follows the solution standards.
+- Add a table, application, automation, plugin, integration or security role.
+- Define delivery environments, pipelines, package composition or release rules.
+- Assign components to containers in this design; branch-based placement follows the solution development standards.
 
 ## Decisions
 
@@ -40,29 +38,31 @@ The official skills are the operational reference. The Microsoft Learn search wa
 
 Use `poc_AlmValidationNote` (`poc_almvalidationnote`), a single-line String column, optional (`RequiredLevel=None`), text format and explicit maximum length 100. Use the base-language display name "ALM validation note". Do not enable field security or add auditing for this synthetic POC field.
 
-This serves optionality, length and compatibility requirements. Existing notes/description cannot demonstrate delivery of a new column, so the customization rung is necessary. A new table, choice or lookup would add unrelated semantics; a business rule, flow or plugin would duplicate native validation.
+Publish the native column change before validating stored values; publish the form change separately after adding its control.
+
+This serves optionality, length and compatibility requirements. Account description is a general-purpose narrative field, not the dedicated validation note requested here; a native column on the existing table is the lowest sufficient customization rung. A new table, choice or lookup would add unrelated semantics. A business rule, flow or plugin would duplicate native validation.
 
 ### D-02: Extend the existing Information form in place
 
-Add exactly one editable, visible note control in General / Account information, without introducing another section or changing existing layout elements. Publish Account after the change. The DEV form identified during inspection is `b053a39a-041a-4356-acef-ddf00182762b`; target environments must be verified rather than assumed to share that identifier.
+Add exactly one editable, visible note control in General / Account information, without introducing another section or changing existing layout elements. Resolve the existing form from fresh DEV metadata before editing and publish Account after the change.
 
-This serves the form-placement and compatibility requirements. Creating a form or modifying all Account forms would add scope and additional deployment dependencies.
+This serves the form-placement and compatibility requirements. Creating a form or modifying all Account forms would change unrelated user surfaces.
 
 ### D-03: Validate native behavior and presentation separately
 
-Use the official SDK for synthetic record saves and reads, and inspect both the published form definition and the designer/preview. The preview proves presentation, not persistence; the SDK proves persistence, not interactive app navigation. This limited validation is the user-approved acceptance surface.
+Use the official Dataverse SDK for authorized synthetic record saves and reads. Inspect the published form definition and its designer/preview for control placement, label and optionality. The preview proves presentation, not persistence; the SDK proves persistence, not interactive application navigation. This is the agreed acceptance surface.
 
-Record a pre-change synthetic account only after explicit data-write authorization, so compatibility is checked against a record that really predates the column. In later targets, use a separately authorized predeployment fixture. Do not copy DEV records into packages.
+Create a pre-change synthetic account only after explicit data-write authorization, so backward compatibility is checked against a record that really predates the column. Keep that fixture separate from note-update cases. Use synthetic values and record scenario outcomes without logging real Account contents.
 
-No production business code is introduced and no code unit tests are required for these low-code components. Existing pipeline quality checks still apply. Automated SDK validation rejection can occur before the server request; report the observed layer and do not claim a server rejection without evidence.
+No custom business code is introduced; code unit tests are not applicable under the development standards for these low-code components. Native constraint and functional checks are required. SDK validation can reject input before a server request; record the observed rejection layer and do not claim server-side validation was exercised without evidence.
 
-### D-04: Keep the existing promotion process and human acceptance
+### D-04: Capture the validated development result
 
-Use unmanaged feature capture for BUILD and the established three-Core candidate process for PRE/PRO, preserving dependency order and the same managed package hashes. Humans perform BUILD composition and explicitly authorize workflow executions and target data writes; the agent makes no direct metadata changes outside DEV.
+After the behavior checks pass, export and unpack the DEV feature solution using the solution development standards. Inspect the generated source for the accepted column constraints, form control and necessary dependencies. This captures what was developed; it does not prescribe how another process delivers it.
 
-WF4's PRE OK marker is deployment evidence only. Require separate functional acceptance before the human authorizes WF5, even if that marker already exists. Likewise, WF5's production tag and PRO OK marker do not replace final functional verification.
+Hand-writing solution metadata would bypass environment validation. Relying only on a successful export would fail to verify functional behavior.
 
-Removal test: the column is necessary to test new schema delivery; the form change is necessary to test visible customization. All other proposed business components were removed.
+Removal test: without the column the requested dedicated note is absent; without the form control it is not visible on Information. No other business component is necessary.
 
 | Component | Type | Logical name | Behaviour | Decision |
 | --- | --- | --- | --- | --- |
@@ -71,25 +71,24 @@ Removal test: the column is necessary to test new schema delivery; the form chan
 
 ## Risks / Trade-offs
 
-- Shared DEV or form edits by another person -> read the form immediately before writing, compare with the captured baseline and stop on conflicting changes.
-- Managed base form -> verify its customizable property before modifying the DEV layer; never customize PRE/PRO to repair a delivery.
+- Shared DEV or concurrent form edits -> read the form immediately before writing, compare with the captured baseline and stop on conflicting changes.
+- Managed base form -> verify its customizable property and modify only its DEV customization layer.
 - Existing role availability does not prove caller privileges -> verify customization privileges before writes and record failures without elevating silently.
 - No dedicated Account application -> use the agreed designer/SDK validation; do not claim end-user application navigation has been tested.
-- Personal or regulated data in notes -> use synthetic notes only; do not log existing account contents or enable new data collection.
-- Licensing for the selected accounts and form tooling was not verified -> the human confirms existing entitlements before execution; no premium integration is introduced.
+- Personal or regulated data in tests -> use synthetic notes only and do not log existing Account contents.
+- Existing licensing entitlements were not verified -> the human confirms access to Account and form tooling before execution; no new integration is introduced.
 - Native metadata propagation and service throttling -> read back accepted metadata after propagation, respect retry guidance and stop rather than leaving a partial success unreported.
-- Three-Core dependencies or unavailable target form -> the human checks the composition and target baseline before export/import; do not add unrelated components or silently switch to another form.
-- A deployment marker can precede functional acceptance -> hold the PRO authorization until the scenario evidence is reviewed.
-- External reference review was not performed -> disclose this to the technical reviewer; do not describe unverified documentation claims as checked.
+- Missing solution dependencies -> inspect feature membership before export without adding all Account assets indiscriminately.
+- External reference review was not performed -> disclose this to the technical reviewer; do not describe documentation claims as checked.
 
 ## Migration Plan
 
-After functional and technical gates are approved at a reviewed commit, reverify DEV, publisher, privileges and solution-name availability. Create the branch-named unmanaged feature solution before metadata tasks. Capture the baseline and authorized pre-change fixture, add the column and form control, publish and read back the result.
+After functional and technical gates are approved at a reviewed commit, reverify DEV, publisher, privileges and solution-name availability. Create the branch-named unmanaged feature solution before the first tracked task as required by the harness. Capture the current metadata, form baseline and authorized pre-change fixture.
 
-Export the generated feature source using the solution standards before the PR. Use the existing workflow-specific capture/import conventions rather than changing them in this feature. Check delivery content and dependency completeness before each later stage.
+Add and publish the optional column, then verify its accepted metadata and stored-value behavior. Add the form control, publish again and verify form presentation. The new column requires no existing-data migration or backfill.
 
-The later human-approved sequence is capture/review, BUILD import, Core composition, managed candidate export, PRE deployment and acceptance, main promotion, PRO deployment and acceptance. Detailed scenario data, source locations and evidence are in docs/verification.md.
+Export the generated development result following the solution standards after its checks pass. Functional cases and evidence requirements are in docs/verification.md.
 
-Rollback is not automatic. Stop promotion on any failed scenario, preserve evidence and prepare a corrective feature. A human owns recovery or environment restore decisions. Do not delete the column, table, solution or test records, change a populated column's type, or assume importing an older package safely undoes a change.
+On a failed check, stop, preserve the baseline and evidence, and report any partial customization. Obtain approval for corrective work. Do not delete metadata or test records, change a populated column's type, or restore an environment automatically.
 
-After every delivery task is complete, run the separate OpenSpec archive workflow: sync the durable capability, preserve the approval record and apply its required knowledge-library review. No ADR is introduced because this change adds no table or project-wide convention.
+The change is ready for the separate OpenSpec archive workflow after development, verification, source capture and required review are complete. Archive synchronizes the durable capability and performs the harness knowledge-library review; it does not wait for a deployment to another environment. No ADR is introduced because this change adds no table or project-wide convention.

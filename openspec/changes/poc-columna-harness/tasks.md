@@ -18,7 +18,7 @@ Before the first tracked task, follow the harness prerequisites: pull and verify
 ## 3. Generated development result
 
 - [x] 3.1 [solutions] Export and unpack the validated DEV feature solution to the development-standard location `solutions\feature_PocColumnaHarness`; inspect generated column/form metadata and dependencies and remove only the specifically generated temporary ZIP.
-- [ ] 3.2 [solutions] Review the development diff and V-01 through V-07 evidence against the approved spec and standards; verify no unrelated source, secrets or real record data are included, then commit and push the validated development result.
+- [x] 3.2 [solutions] Review the development diff and V-01 through V-07 evidence against the approved spec and standards; verify no unrelated source, secrets or real record data are included, then commit and push the validated development result.
 
 ## Workflow follow-up
 

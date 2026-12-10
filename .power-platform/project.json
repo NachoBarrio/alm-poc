@@ -6,8 +6,15 @@
     "coreSolution": "none"
   },
   "connections": {
-    "dataverse": { "devUrl": null, "tenantId": null },
-    "repository": { "provider": "github", "url": null, "tenantId": null },
+    "dataverse": {
+      "devUrl": "https://org0573cec3.crm4.dynamics.com",
+      "tenantId": "6a786b83-119a-45ed-9ec8-d60031ed12bb"
+    },
+    "repository": {
+      "provider": "github",
+      "url": "https://github.com/NachoBarrio/alm-poc",
+      "tenantId": null
+    },
     "playwright": { "session": "AlmPoc" }
   }
 }
